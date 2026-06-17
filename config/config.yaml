@@ -1,0 +1,107 @@
+# =============================================================
+# Configuração central do experimento
+# "Robustez de CNNs vs Vision Transformers em Robótica
+#  com Oclusão e Ruído"
+# -------------------------------------------------------------
+# Esta é a fonte única de verdade. Todos os scripts leem daqui.
+# Valores marcados com [ASSUMIDO] não estavam explícitos na
+# apresentação original e foram escolhidos de forma plausível.
+# =============================================================
+
+seed: 42                      # [ASSUMIDO] semente global
+
+paths:
+  raw_root: "data/raw/tiny-imagenet-200"     # base original
+  subset_root: "data/processed/subset10"     # subconjunto 10 classes
+  splits_root: "data/processed/splits"       # train/val/test
+  outputs: "outputs"                          # checkpoints, logs, figuras
+
+dataset:
+  name: "tiny-imagenet-200"
+  image_size_native: 64        # resolução nativa do Tiny ImageNet
+  input_size: 224              # resize aplicado antes do modelo
+  num_classes: 10
+  # 10 classes balanceadas selecionadas (rótulos WordNet do Tiny ImageNet)
+  classes:
+    - { wnid: "n02917067", name: "bullet train, bullet" }
+    - { wnid: "n03444034", name: "go-kart" }
+    - { wnid: "n03599486", name: "jinrikisha, ricksha, rickshaw" }
+    - { wnid: "n03662601", name: "lifeboat" }
+    - { wnid: "n03796401", name: "moving van" }
+    - { wnid: "n04074963", name: "remote control, remote" }
+    - { wnid: "n04285008", name: "sports car, sport car" }
+    - { wnid: "n04507155", name: "umbrella" }
+    - { wnid: "n04532670", name: "viaduct" }
+    - { wnid: "n04562935", name: "water tower" }
+  split:
+    train: 0.70                # 350 img/classe -> 3500
+    val: 0.15                  # 75  img/classe -> 750
+    test: 0.15                 # 75  img/classe -> 750
+    stratified: true
+
+# Severidades: mapeiam o nível -> número de perturbações aplicadas
+# (A.SomeOf(n)) e a intensidade de cada parâmetro.
+# A apresentação indica: SEV1 n=1, SEV3 n=2, SEV5 n=2.
+severity:
+  levels:
+    1: { n_corruptions: 1, intensity: 0.25 }
+    3: { n_corruptions: 2, intensity: 0.55 }
+    5: { n_corruptions: 2, intensity: 1.00 }   # severidade máxima
+
+# Catálogo de perturbações disponíveis para A.SomeOf.
+# Os ranges de parâmetros são escalados pela "intensity" da severidade.
+# [ASSUMIDO] ranges não explícitos na apresentação.
+perturbations:
+  corruptions:
+    gaussian_noise:   { var_limit: [10.0, 80.0] }
+    motion_blur:      { blur_limit: [3, 21] }
+    jpeg_compression: { quality: [60, 10] }       # menor qualidade = pior
+    brightness_contrast: { limit: [0.1, 0.5] }
+    fog:              { coef: [0.1, 0.6] }
+  occlusions:
+    coarse_dropout:   { max_holes: [2, 8], hole_frac: [0.08, 0.22] }
+    grid_dropout:     { ratio: [0.2, 0.55] }
+    random_erasing:   { max_holes: [1, 6], hole_frac: [0.08, 0.30], filled: true }
+
+augmentation:
+  horizontal_flip_p: 0.5
+  normalize:
+    mean: [0.485, 0.456, 0.406]   # ImageNet
+    std:  [0.229, 0.224, 0.225]
+
+models:
+  resnet50:
+    timm_name: "resnet50.a1_in1k"
+    strategy: "frozen_backbone"        # só a head é treinável
+  convnext:
+    timm_name: "convnext_tiny.fb_in22k_ft_in1k"   # [ASSUMIDO] variante tiny
+    strategy: "frozen_backbone"
+  vit:
+    timm_name: "vit_base_patch16_224.augreg2_in21k_ft_in1k"
+    strategy: "partial_finetune"       # head + blocos finais do encoder
+    unfreeze_last_n_blocks: 2          # [ASSUMIDO]
+
+training:
+  batch_size: 32
+  optimizer: "adam"
+  learning_rate: 1.0e-4               # [ASSUMIDO]
+  weight_decay: 1.0e-4               # [ASSUMIDO]
+  max_epochs: 50                      # "até convergência"
+  early_stopping:
+    monitor: "val_loss"
+    patience: 5
+    mode: "min"
+  reduce_lr_on_plateau:
+    monitor: "val_loss"
+    patience: 3
+    factor: 0.2
+    mode: "min"
+  # Fração de imagens degradadas no conjunto de treino/teste.
+  # A apresentação avalia "sem alterações" e "50% degradadas".
+  train_corruption_fraction: 1.0      # treino sempre sob severidade alvo
+  device: "cuda"                      # cai para cpu se indisponível
+
+evaluation:
+  test_severity: 5
+  corruption_fractions: [0.0, 0.5]    # cenários avaliados
+  metrics: ["accuracy_top1", "precision", "recall", "f1", "confusion_matrix"]
